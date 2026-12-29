@@ -4,6 +4,7 @@
 import html
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.error
@@ -92,6 +93,65 @@ def duration(seconds):
     return f"{seconds / 3600:.1f} ч"
 
 
+STOP = set("что это как так все она они оно мне меня тебя тебе его нее неё уже еще ещё "
+           "для или если когда тоже только просто там тут вот был была было были "
+           "есть быть надо мой моя твой твоя нет чтобы чтоб кто где при без над под "
+           "вообще щас сейчас потом очень себя нам вам них ним the and you".split())
+
+
+def favorites(msgs, mine, is_me):
+    """Пять самых частых слов и эмодзи одного человека."""
+    counts = {}
+    for m, who_ in zip(msgs, mine):
+        if who_ != is_me:
+            continue
+        text = (m.get("text") or m.get("caption") or "").lower()
+        text = re.sub(r"https?://\S+|@\w+|/\w+", " ", text)
+        words = [w for w in re.findall(r"[a-zа-яё]{3,}", text) if w not in STOP]
+        for item in words + re.findall("[\U0001F300-\U0001FAFF\u2764]", text):
+            counts[item] = counts.get(item, 0) + 1
+    top = sorted(counts.items(), key=lambda x: -x[1])[:5]
+    return ", ".join(f"{w} ({n})" for w, n in top) or "пока мало данных"
+
+
+def night(times, mine, is_me):
+    return sum(t.hour < 6 for t, who_ in zip(times, mine) if who_ == is_me)
+
+
+def verdict(total, my, starts, mq, tq):
+    """Вывод и совет по цифрам, без ИИ."""
+    if total < 30:
+        return ("🧠 <b>Вывод</b>\nСообщений пока мало, выводы делать рано.\n\n"
+                "👉 <b>Что дальше</b>\nОбщайся как обычно и загляни позже.")
+    share = my * 100 // total
+    notes, tips = [], []
+    if share >= 60:
+        notes.append("Ты пишешь заметно больше.")
+        tips.append("Оставляй собеседнику место для ответа.")
+    elif share <= 40:
+        notes.append("Собеседник пишет заметно больше.")
+        tips.append("Попробуй отвечать чуть подробнее.")
+    else:
+        notes.append("Пишете примерно поровну.")
+    if sum(starts) >= 4:
+        if starts[1] >= 2 * starts[0]:
+            notes.append("Разговор после паузы чаще начинаешь ты.")
+            tips.append("Иногда подожди, пока напишут первыми.")
+        elif starts[0] >= 2 * starts[1]:
+            notes.append("Разговор после паузы чаще начинает собеседник.")
+            tips.append("Напиши первым, это приятно получить.")
+    if mq > 2 * tq + 3:
+        notes.append("Вопросы в основном задаёшь ты.")
+        tips.append("Добавь рассказов о себе, а не только вопросы.")
+    elif tq > 2 * mq + 3:
+        notes.append("Вопросы в основном задаёт собеседник.")
+        tips.append("Спроси что-нибудь в ответ.")
+    tips = tips or ["Всё ровно, продолжай в том же духе."]
+    return ("🧠 <b>Вывод</b>\n" + " ".join(notes) +
+            "\n\n👉 <b>Что дальше</b>\n" + " ".join(tips) +
+            "\n<i>Это подсказка по цифрам, а не по смыслу разговора.</i>")
+
+
 def stats(msgs):
     """Цифры по переписке. Считаются на телефоне, без ИИ."""
     msk = timezone(timedelta(hours=3))
@@ -138,7 +198,12 @@ def stats(msgs):
         f"⏸️ <b>Паузы дольше суток:</b> {long_pauses}\n\n"
         f"❓ <b>Вопросы</b>\nТы: {len(mq)}, собеседник: {len(tq)}{examples}\n\n"
         f"🕚 <b>Пиковый час (МСК)</b>\nТы: {peak(True)}, собеседник: {peak(False)}\n\n"
-        f"📈 <b>Динамика</b>\n<pre>День     Ты   Он/а  Всего\n{table}</pre>")
+        f"🔤 <b>Любимые слова и эмодзи</b>\nТы: {favorites(msgs, mine, True)}\n"
+        f"Собеседник: {favorites(msgs, mine, False)}\n\n"
+        f"🌙 <b>Сообщения с 00:00 до 06:00</b>\nТы: {night(times, mine, True)}, "
+        f"собеседник: {night(times, mine, False)}\n\n"
+        f"📈 <b>Динамика</b>\n<pre>День     Ты   Он/а  Всего\n{table}</pre>\n\n"
+        + verdict(total, my, starts, len(mq), len(tq)))
 
 
 RULES = ("Отвечай на русском, коротко, без Markdown. Не выдумывай чувства и "
