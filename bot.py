@@ -4,6 +4,7 @@
 import html
 import json
 import os
+import random
 import re
 import sqlite3
 import time
@@ -50,9 +51,7 @@ def button(text, data):
 
 
 MENU = {"inline_keyboard": [
-    [button("💬 Подсказать ответ", "list:reply:0")],
     [button("🔬 Анализ собеседника", "list:stats:0")],
-    [button("💐 Идея для встречи", "list:meet:0")],
     [button("🗑 Удалённые сообщения", "deleted")],
     [button("📊 Статус", "status"), button("❓ Помощь", "help")],
 ]}
@@ -152,6 +151,27 @@ def verdict(total, my, starts, mq, tq):
             "\n<i>Это подсказка по цифрам, а не по смыслу разговора.</i>")
 
 
+def suggestion(msgs, mine):
+    """Готовая фраза по последнему сообщению, без ИИ."""
+    text = (msgs[-1].get("text") or msgs[-1].get("caption") or "").lower()
+    if mine[-1]:
+        options = ["Подожди ответа, последнее сообщение было твоим."]
+        if time.time() - msgs[-1]["date"] > 86400:
+            options = ["Привет! Как у тебя дела?", "Привет, как проходит день?"]
+    elif "?" in text:
+        options = ["Сначала ответь на вопрос, а потом добавь: «А ты как думаешь?»"]
+    elif re.search(r"привет|здаров|здравств|хай", text):
+        options = ["Привет! Как настроение?", "Приветик, что нового?"]
+    elif re.search(r"груст|устал|плохо|бесит|тяжело", text):
+        options = ["Понимаю. Хочешь рассказать, что случилось?",
+                   "Сочувствую. Чем могу помочь?"]
+    elif re.search(r"ахах|хаха|😂|🤣", text):
+        options = ["Ахах, это сильно 😂 И что было дальше?"]
+    else:
+        options = ["О, интересно! Расскажи подробнее.", "Ничего себе! И как тебе?"]
+    return "\n\n✉️ <b>Напиши сейчас</b>\n" + random.choice(options)
+
+
 def stats(msgs):
     """Цифры по переписке. Считаются на телефоне, без ИИ."""
     msk = timezone(timedelta(hours=3))
@@ -203,7 +223,8 @@ def stats(msgs):
         f"🌙 <b>Сообщения с 00:00 до 06:00</b>\nТы: {night(times, mine, True)}, "
         f"собеседник: {night(times, mine, False)}\n\n"
         f"📈 <b>Динамика</b>\n<pre>День     Ты   Он/а  Всего\n{table}</pre>\n\n"
-        + verdict(total, my, starts, len(mq), len(tq)))
+        + verdict(total, my, starts, len(mq), len(tq))
+        + suggestion(msgs, mine))
 
 
 RULES = ("Отвечай на русском, коротко, без Markdown. Не выдумывай чувства и "
@@ -294,6 +315,9 @@ def action(data, user_id):
             "перезапусти его.", user_id)
         return
     parts = data.split(":")
+    if len(parts) > 1 and parts[1] in ("reply", "meet"):
+        say("Эта кнопка убрана.", reply_markup=MENU)
+        return
     if parts[0] == "deleted":
         show_deleted()
     elif parts[0] == "list":
@@ -335,7 +359,7 @@ def page(name, user_id):
         if user_id != OWNER_ID:
             return f"🔒 Это личный бот.\nТвой ID: <code>{user_id}</code>"
         count = db.execute("SELECT COUNT(*) FROM msg").fetchone()[0]
-        return f"📊 <b>Статус</b>\n\n🟢 Бот работает\n💾 Сохранено сообщений: <b>{count}</b>"
+        return f"📊 <b>Статус</b>\n\n🟢 Бот работает (версия 5)\n💾 Сохранено сообщений: <b>{count}</b>"
     return ("✨ <b>Хранитель сообщений</b> ✨\n\n"
             "Пришлю тебе, если в выбранном чате:\n"
             "🗑 удалили сообщение\n"
@@ -487,7 +511,7 @@ def main():
     except Exception as e:
         print("Меню не установилось:", e)
     offset = 0
-    print("Бот запущен", flush=True)
+    print("Бот запущен, версия 5", flush=True)
     while True:
         try:
             updates = api("getUpdates", offset=offset, timeout=50, allowed_updates=[
