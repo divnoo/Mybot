@@ -561,7 +561,7 @@ def page(name, user_id):
         if user_id != OWNER_ID:
             return f"🔒 Это личный бот.\nТвой ID: <code>{user_id}</code>"
         count = db.execute("SELECT COUNT(*) FROM msg").fetchone()[0]
-        return f"📊 <b>Статус</b>\n\n🟢 Бот работает (версия 8)\n💾 Сохранено сообщений: <b>{count}</b>"
+        return f"📊 <b>Статус</b>\n\n🟢 Бот работает (версия 9)\n💾 Сохранено сообщений: <b>{count}</b>"
     return ("✨ <b>Хранитель сообщений</b> ✨\n\n"
             "Пришлю тебе, если в выбранном чате:\n"
             "🗑 удалили сообщение\n"
@@ -604,13 +604,46 @@ def show(title, m):
         if kind in m:
             file = m[kind][-1] if kind == "photo" else m[kind]
             params = {"chat_id": OWNER_ID, kind: file["file_id"]}
-            if m.get("caption"):
-                params["caption"] = m["caption"]
-            say(header)
+            if kind in ("video_note", "sticker"):  # Telegram не даёт им подпись
+                say(header)
+            else:
+                caption = m.get("caption") or ""
+                if len(caption) > 800:
+                    caption = caption[:800] + "…"
+                params["caption"] = header + (f"\n\n{html.escape(caption)}" if caption else "")
+                params["parse_mode"] = "HTML"
             api(method, **params)
             return
     text = m.get("text") or "[тип сообщения не поддерживается]"
     say(f"{header}\n\n<blockquote>{html.escape(text[:3800])}</blockquote>")
+
+
+def file_of(m):
+    """file_id вложения или None."""
+    for kind in MEDIA:
+        if kind in m:
+            file = m[kind][-1] if kind == "photo" else m[kind]
+            return file["file_id"]
+    return None
+
+
+def show_edit(old, new):
+    """«Было» и «Стало» одним сообщением."""
+    before = old.get("text") or old.get("caption") or ""
+    after = new.get("text") or new.get("caption") or ""
+    if before == after:
+        if file_of(old) != file_of(new):  # заменили само фото или видео
+            show("✏️ Изменено. Было:", old)
+            show("Стало:", new)
+        return
+
+    def block(text):
+        if len(text) > 1800:
+            text = text[:1800] + "…"
+        return f"<blockquote>{html.escape(text or '(без текста)')}</blockquote>"
+
+    say(f"✏️ <b>Изменено</b>\n👤 {html.escape(who(new))}\n\n"
+        f"<b>Было:</b>\n{block(before)}\n<b>Стало:</b>\n{block(after)}")
 
 
 def handle(update):
@@ -663,8 +696,7 @@ def handle(update):
         if is_mine(conn):
             old = load(conn, m["chat"]["id"], m["message_id"])
             if old and m["from"]["id"] != OWNER_ID:
-                show("✏️ Изменено. Было:", old)
-                show("Стало:", m)
+                show_edit(old, m)
             save(m)
 
     elif "deleted_business_messages" in update:
@@ -724,7 +756,7 @@ def main():
     except Exception as e:
         print("Меню не установилось:", e)
     offset = 0
-    print("Бот запущен, версия 8", flush=True)
+    print("Бот запущен, версия 9", flush=True)
     while True:
         try:
             remind()
